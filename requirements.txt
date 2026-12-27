@@ -1,0 +1,7 @@
+pandas>=2.0
+networkx>=3.0
+numpy
+scipy
+plotly>=5
+streamlit>=1.36
+pytest
