@@ -6,7 +6,8 @@
     streamlit run app.py
     python -m scripts.export_results   # пересоздать results.csv
     python -m pytest
-    Если в Windows команды pip или streamlit не распознаются:
+    
+Если в Windows команды pip или streamlit не распознаются:
 
     py -m pip install -r requirements.txt
     py -m streamlit run app.py
