@@ -1,0 +1,3 @@
+account_id,wallet_address,relation_type,confidence
+ACC0177,DEMO-SELLER-2,учебная метка: счёт обменника,0.95
+ACC0093,DEMO-DROP-1,учебная метка: указан клиентом,0.8

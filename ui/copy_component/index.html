@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="ru">
+<meta charset="utf-8">
+<style>
+  :root { --bg:#fff; --ink:#262730 }
+  body { margin:0; font:16px/1.4 "Source Sans Pro","Source Sans 3",system-ui,sans-serif }
+  button { font:inherit; min-height:40px; padding:4px 12px; color:var(--ink); background:var(--bg); border:1px solid #8884; border-radius:8px; cursor:pointer }
+  button:hover { border-color:var(--ink) } button:focus-visible { outline:2px solid var(--ink); outline-offset:-3px }
+</style>
+<body><button id="b" aria-live="polite">Скопировать справку</button>
+<script>
+const b = document.getElementById("b"), send = (type, x) => window.parent.postMessage({ isStreamlitMessage: true, type, ...x }, "*");
+let text = "", timer = 0;
+/* Запасной способ для браузеров, где доступ к буферу из встроенной страницы закрыт */
+function old() {
+  const t = document.createElement("textarea");
+  t.value = text; t.style.position = "fixed"; t.style.opacity = 0; document.body.append(t); t.select();
+  const ok = document.execCommand("copy"); t.remove(); return ok;
+}
+b.onclick = async () => {
+  let ok = true;
+  try { await navigator.clipboard.writeText(text); } catch { ok = old(); }
+  b.textContent = ok ? "Скопировано" : "Не удалось: выделите текст вручную";
+  clearTimeout(timer); timer = setTimeout(() => b.textContent = "Скопировать справку", 2000);
+};
+addEventListener("message", e => {
+  if (e.data.type !== "streamlit:render") return;
+  text = e.data.args.text;
+  const th = e.data.theme;
+  if (th) { document.documentElement.style.setProperty("--bg", th.backgroundColor); document.documentElement.style.setProperty("--ink", th.textColor); }
+  send("streamlit:setFrameHeight", { height: 44 });
+});
+send("streamlit:componentReady", { apiVersion: 1 });
+</script>

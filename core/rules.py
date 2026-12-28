@@ -1,7 +1,9 @@
 """Каждое попадание: (transaction_id, правило, баллы, причина, счета с ролью)."""
 from collections import defaultdict
 from datetime import timedelta as T
+from statistics import median
 from .config import *
+from .explain import money, times
 
 ZERO = T(0)
 
@@ -23,10 +25,14 @@ def ends(r):
 def window(items, start, minutes):
     return [x for x in items if ZERO <= x["timestamp"] - start["timestamp"] <= T(minutes=minutes)]
 
+def transit(e, f):
+    """Доля пересланных денег и минуты между получением e и отправкой f."""
+    return f"{f['amount'] / e['amount']:.1%}", int((f["timestamp"] - e["timestamp"]).total_seconds() // 60)
+
 def chain(rows, out, inc):
     for e in rows:
         for f in follows(e, out):
-            why = f"Транзит: {f['amount']/e['amount']:.1%} суммы переслано за {(f['timestamp']-e['timestamp']).seconds//60} мин"
+            why = "Транзит: {} суммы переслано за {} мин".format(*transit(e, f))
             for r in (e, f):
                 yield r, "CHAIN", 75, why, ends(r)
 
@@ -68,13 +74,14 @@ def split(rows, out, inc):
                     yield s, "SPLIT", 80, why, [src]
 
 def struct(rows, out, inc):
-    near = lambda x: STRUCT_LO <= x["amount"] < STRUCT_HI
-    for e in filter(near, rows):
-        w = [x for x in window(out[e["sender_account"]], e, 1440)
-             if near(x) and x["receiver_account"] == e["receiver_account"]]
-        if len(w) >= 3:
-            for r in w:
-                yield r, "STRUCT", 75, f"Дробление: {len(w)} переводов чуть ниже {STRUCT_HI} за сутки", ends(r)
+    for limit in THRESHOLDS:
+        near = lambda x: 0.9 * limit <= x["amount"] < limit
+        for e in filter(near, rows):
+            w = [x for x in window(out[e["sender_account"]], e, 1440)
+                 if near(x) and x["receiver_account"] == e["receiver_account"]]
+            if len(w) >= 3:
+                for r in w:
+                    yield r, "STRUCT", 75, f"Дробление: {len(w)} переводов чуть ниже {money(limit)} за сутки", ends(r)
 
 def fanin_drain(rows, out, inc):
     for o in rows:
@@ -93,26 +100,30 @@ def series(rows, out, inc):
         if len(w) >= 5:
             for r in w:
                 night = r["timestamp"].hour < 6
-                pts = 35 + 15 * (r["amount"] >= BIG) + 25 * night
+                pts = 35 + 15 * (r["amount"] >= (NIGHT_MIN if night else BIG)) + 25 * night
                 yield r, "SERIES", pts, f"Серия: {len(w)} переводов за час" + (" ночью" if night else ""), [r["sender_account"]]
 
 def single(rows, out, inc):
     amounts = sorted(r["amount"] for r in rows)
     p98 = amounts[int(0.98 * (len(amounts) - 1))]
-    median = {}
     for a, items in out.items():
-        s = sorted(x["amount"] for x in items)
-        median[a] = (s[(len(s)-1)//2] + s[len(s)//2]) / 2
-    for a, items in out.items():
-        prev = None
+        prev = card = None
         for r in items:
             if len(rows) >= 100 and r["amount"] >= max(p98, BIG):
-                yield r, "OUTLIER", 40 + 15 * (r["amount"] >= 20 * median[a]), "Очень крупная сумма", [a]
+                others = [x["amount"] for x in items if x is not r]      # сама операция не должна завышать «обычную» сумму
+                jump = r["amount"] / median(others) if others else 1
+                yield (r, "OUTLIER", 70 if jump >= JUMP else 40,
+                       "Очень крупная сумма" + (f": {times(jump)} выше обычной для счёта" if jump >= 2 else ""), [a])
             if r["sender_account_age_days"] <= 30 and r["amount"] >= 100_000:
                 yield r, "NEW_ACC", 20, f"Новый счёт ({r['sender_account_age_days']} дн.), крупная сумма", [a]
-            if prev and prev["city"] != r["city"] and r["timestamp"] - prev["timestamp"] <= T(hours=1):
+            if (r["channel"] == "card" and card and card["city"] != r["city"]
+                    and r["timestamp"] - card["timestamp"] <= T(hours=1)):
+                gap = int((r["timestamp"] - card["timestamp"]).total_seconds() // 60)
+                yield r, "CARD_TWO_CITIES", 75, f"Карта за {gap} мин использована в двух городах: {card['city']} → {r['city']}", [a]
+            elif prev and prev["city"] != r["city"] and r["timestamp"] - prev["timestamp"] <= T(hours=1):
                 yield r, "GEO_JUMP", 10, f"Смена города: {prev['city']} → {r['city']} за час", [a]
             prev = r
+            card = r if r["channel"] == "card" else card
 
 def payout(rows, out, inc):
     """Смягчение: похоже на массовые выплаты."""
@@ -125,6 +136,6 @@ def payout(rows, out, inc):
                 and not any(y["amount"] >= BIG and ZERO < e["timestamp"] - y["timestamp"] <= T(hours=24) for y in inc.get(a, []))
                 and not any(follows(x, out, T(hours=24)) for x in w)):
             for r in w:
-                yield r, "PAYOUT", -30, "Похоже на массовые выплаты (риск снижен)", []
+                yield r, "PAYOUT", -30, "Похоже на массовые выплаты (риск снижен)", [a]
 
 RULES = [chain, loop, split, struct, fanin_drain, series, single, payout]

@@ -1,7 +1,8 @@
 import streamlit as st
 from core.io import load_csv
+from core.schemes import find_schemes
 from core.scoring import score_all
-from core.graph import find_chains, figure
+from ui import accounts_tab, communities_tab, crypto_tab, graph_tab, quality_tab, report_panel, transactions_tab
 
 st.set_page_config(page_title="TRACE Lite", layout="wide")
 st.title("TRACE Lite")
@@ -20,22 +21,21 @@ m[0].metric("Транзакций", len(tx))
 m[1].metric("Счетов", len(accounts))
 m[2].metric("Сумма, ₸", f"{tx.amount.sum():,.0f}".replace(",", " "))
 m[3].metric("Тревог (скор ≥ 70)", int((tx.risk_score >= 70).sum()))
-flagged = st.session_state.setdefault("flagged", set())
-t1, t2, t3, t4 = st.tabs(["Транзакции", "Счета", "Граф", "Цепочки"])
+st.session_state.setdefault("flagged", set())
+t1, t2, t3, t4, t5, t6 = st.tabs(["Транзакции", "Счета", "Граф", "Сообщества", "Крипто", "Качество"])
 with t1:
-    st.dataframe(tx.sort_values(["risk_score", "amount"], ascending=False), hide_index=True)
+    transactions_tab.render(tx)
 with t2:
-    st.dataframe(accounts, hide_index=True)
+    report_place = st.container()
+    accounts_tab.render(accounts, report_place)
+with t4:                                   # сообщества и крипто раньше графа: он использует их результаты
+    groups = communities_tab.render(tx, accounts)
+with t5:
+    crypto = crypto_tab.render(tx, accounts)
 with t3:
-    acc = st.selectbox("Счёт", accounts.account)
-    row = accounts.set_index("account").loc[acc]
-    st.write(f"Риск {row.risk_score} ({row.risk_level}). {row.reasons}")
-    if st.button("Отметить для проверки"):
-        flagged.add(acc)
-    if flagged:
-        st.info("Отмечены для проверки: " + ", ".join(sorted(flagged)))
-    st.plotly_chart(figure(tx, accounts, acc, st.radio("Шагов от счёта", [1, 2], horizontal=True)))
-with t4:
-    for c in find_chains(df):
-        path = " → ".join([c[0]["sender_account"]] + [x["receiver_account"] for x in c])
-        st.write(f"**{c[0]['timestamp']:%d.%m %H:%M}**: {path} ({c[0]['amount']:,} → {c[-1]['amount']:,} ₸)")
+    graph_tab.render(tx, accounts, crypto, groups)
+with t6:
+    quality_tab.render(tx, file)
+if st.session_state.get("acc_report"):     # отчёту нужны связи с кошельками и готовые справки
+    with report_place:
+        report_panel.render(st.session_state.acc_report, tx, accounts, find_schemes(tx), crypto, "accounts")

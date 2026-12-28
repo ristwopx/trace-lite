@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="ru">
+<meta charset="utf-8">
+<style>
+  :root { --bg:#fff; --ink:#262730; --mute:#69707d; --line:#d5d9e0; --card:#fff; --high:#c4311f; --mid:#a86400; --low:#5f7285; --chain:#0a7a78; }
+  :root.dark { --mute:#a5adba; --line:#444b58; --card:#1c212b; --high:#ff7a66; --mid:#f0ac3d; --low:#9db0c4; --chain:#4fd0c6; }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.4 "Source Sans Pro","Source Sans 3",system-ui,sans-serif }
+  #scroll { overflow-x:auto; border:1px solid var(--line); border-radius:8px; position:relative }
+  svg { display:block; touch-action:pan-x pan-y }
+  text { fill:var(--ink); font-size:13px; font-variant-numeric:tabular-nums }
+  .node { cursor:pointer; outline:none }
+  .node rect.box { fill:var(--card); stroke:var(--c); stroke-width:1.5 }
+  .node.on rect.box, .node:focus-visible rect.box { stroke-width:3.5 }
+  .node .name { font-weight:600 }
+  .node .score { fill:var(--bg); font-weight:700; text-anchor:middle }
+  .high { --c:var(--high) } .mid { --c:var(--mid) } .low { --c:var(--low) } .chain { --c:var(--chain) }
+  .node .stripe { fill:var(--g) } .node .tint { fill:var(--g); opacity:.16; pointer-events:none } .node .tag { text-anchor:middle; font-size:11px; font-weight:600 }
+  #groups { display:flex; flex-wrap:wrap; gap:2px 14px; width:100% } #groups i { background:var(--g) }
+  .wallet .name { text-anchor:middle } .link path.wire { stroke-dasharray:6 5 } .link.sure path.wire { stroke-dasharray:14 4 }
+  #legend .pill { border-radius:7px; width:18px; background:none; border:1.5px solid var(--c); vertical-align:-1px }
+  .edge path.wire { fill:none; stroke:var(--c) }
+  .edge.low path.wire { opacity:.6 }
+  .edge path.hit { fill:none; stroke:transparent; stroke-width:16 }
+  .edge path.tip { fill:var(--c) }
+  .edge text { text-anchor:middle; pointer-events:none }
+  .edge .plate { fill:var(--bg); pointer-events:none }
+  .edge .top { font-weight:600 } .edge .sub, .more { fill:var(--mute); font-size:12px }
+  .edge.quiet text, .edge.quiet .plate { display:none } .edge.hot text, .edge.hot .plate { display:block }
+  .more { text-anchor:middle }
+  .dim { opacity:.13 }
+  #coin { fill:var(--ink); stroke:var(--bg); stroke-width:2 }
+  #bar { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; min-height:40px; padding:6px 0 }
+  button { font:inherit; color:var(--ink); background:var(--card); border:1px solid var(--line); border-radius:8px; padding:4px 12px; cursor:pointer }
+  button:hover { border-color:var(--ink) } button:disabled { opacity:.4; cursor:default }
+  button:focus-visible { outline:2px solid var(--ink); outline-offset:1px }
+  #say { flex:1 1 320px }
+  #legend { display:flex; padding-top:6px; flex-wrap:wrap; gap:2px 16px; color:var(--mute); font-size:13px }
+  #groups[hidden] { display:none }
+  #legend i { display:inline-block; width:11px; height:11px; border-radius:3px; background:var(--c); margin-right:5px }
+  #tip { position:absolute; display:none; max-width:300px; background:var(--card); border:1px solid var(--line); border-radius:8px;
+         padding:8px 10px; font-size:13px; pointer-events:none; box-shadow:0 3px 12px #0003; z-index:2 }
+</style>
+<body>
+<div id="bar">
+  <button id="play">▶ Показать движение денег</button>
+  <button id="prev" aria-label="Предыдущий перевод">←</button>
+  <button id="next" aria-label="Следующий перевод">→</button>
+  <button id="all">Показать всё</button>
+  <span id="say" aria-live="polite"></span>
+</div>
+<div id="scroll"><svg id="svg" role="group" aria-label="Граф переводов"></svg><div id="tip"></div></div>
+<div id="legend">
+  <span class="high"><i></i>риск 70–100</span><span class="mid"><i></i>риск 40–69</span><span class="low"><i></i>риск 0–39</span>
+  <span class="chain" id="chainkey" hidden><i class="pill"></i>кошелёк (учебные данные), пунктир: гипотеза о связи</span>
+  <span id="groups"></span>
+  <span>Толщина стрелки: сумма. Нажмите на счёт, чтобы увидеть причины. Карточки можно двигать.</span>
+</div>
+<script>
+const $ = id => document.getElementById(id), svg = $("svg"), W = 112, H = 38, ROW = 56, GAP = 84, PAD = 14;
+const send = (type, extra) => window.parent.postMessage({ isStreamlitMessage: true, type, ...extra }, "*");
+let data = null, seen = "", width = 0, step = -1, timer = 0, picked = null, moved = {};
+const level = s => s >= 70 ? "high" : s >= 40 ? "mid" : "low";
+const el = (tag, attrs, parent, text) => {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text !== undefined) e.textContent = text;
+  if (parent) parent.append(e);
+  return e;
+};
+
+/* Цвета сообществ: не похожи на цвета риска и кошельков, повторяются после восьмого */
+const GROUPS = ["#2f6fde", "#8a4fd3", "#3a9a4b", "#d1479b", "#1597b8", "#8a8f1c", "#9b5f3a", "#5558c0"], tone = g => GROUPS[(g - 1) % GROUPS.length];
+/* ---------- расположение ---------- */
+function layout() {
+  const cols = {};
+  data.nodes.forEach(n => (cols[n.col] ??= []).push(n));
+  data.more.forEach(m => (cols[m.col] ??= []).push(m));
+  const keys = Object.keys(cols).map(Number).sort((a, b) => a - b);
+  const pairs = {};
+  data.edges.forEach(e => { const k = [e.a, e.b].sort().join(); (pairs[k] ??= []).push(e); });
+  Object.values(pairs).forEach(list => list.forEach((e, i) => e.shift = i - (list.length - 1) / 2));
+  const parallel = Math.max(1, ...Object.values(pairs).map(l => l.length));
+  let height, w;
+  if (data.layout === "ring") {
+    w = Math.max(width, 620); height = 400;
+    const rx = Math.min(w / 2 - W, 330), ry = height / 2 - 55, n = data.nodes.length;
+    data.nodes.forEach((p, i) => {
+      const t = Math.PI + i * 2 * Math.PI / n;
+      p.x = w / 2 + rx * Math.cos(t); p.y = height / 2 + ry * Math.sin(t);
+    });
+  } else {
+    const rows = Math.max(...keys.map(k => cols[k].length));
+    w = Math.max(width, keys.length * W + (keys.length - 1) * GAP + 2 * PAD);
+    height = Math.max(rows * ROW, parallel * 42 + 20, 180) + 2 * PAD;
+    const span = Math.min((w - 2 * PAD - W) / Math.max(1, keys.length - 1), 420);
+    const left = (w - span * (keys.length - 1)) / 2;
+    keys.forEach((k, i) => cols[k].forEach((p, j) => {
+      p.x = left + i * span; p.y = height / 2 + (j - (cols[k].length - 1) / 2) * ROW;
+    }));
+    data.wide = span - W > 190;
+  }
+  data.nodes.forEach(n => { if (moved[n.id]) { n.x = moved[n.id][0] * w; n.y = moved[n.id][1]; } });
+  data.w = w; data.h = height;
+}
+
+/* Если на пути стрелки стоит чужая карточка, стрелка обходит всю середину сверху или снизу */
+function routeAround() {
+  data.edges.forEach(e => e.arc = null);
+  if (data.layout !== "flow" || data.edges.length > 60) return;
+  data.at = Object.fromEntries(data.nodes.map(n => [n.id, n]));
+  const hit = (e, n) => { const p = curve(e); for (let t = .08; t < .95; t += .04) { const [x, y] = point(p, t); if (Math.abs(x - n.x) < W / 2 + 2 && Math.abs(y - n.y) < H / 2 + 2) return true; } return false; };
+  const count = { "1": 0, "-1": 0 };
+  data.edges.forEach(e => {
+    const a = data.at[e.a], b = data.at[e.b];
+    if ((e.quiet && e.score < 40) || Math.abs(a.x - b.x) < W + 24 || !data.nodes.some(n => n !== a && n !== b && hit(e, n))) return;
+    const near = s => data.nodes.filter(n => n !== a && n !== b && ((n.x === a.x && s * (n.y - a.y) > 0) || (n.x === b.x && s * (n.y - b.y) > 0))).length;
+    const side = near(-1) < near(1) ? -1 : 1, between = data.nodes.filter(n => (n.x - a.x) * (n.x - b.x) <= 0).map(n => side * n.y);
+    e.arc = { side, y: side * (Math.max(...between) + H / 2 + 24 + 18 * count[side]++) };
+  });
+  const arcs = data.edges.filter(e => e.arc), up = Math.max(0, 14 - Math.min(14, ...arcs.map(e => e.arc.y))), down = Math.max(0, Math.max(0, ...arcs.map(e => e.arc.y)) + 16 - data.h);
+  [...data.nodes, ...data.more].forEach(n => { if (!moved[n.id]) n.y += up; });
+  arcs.forEach(e => e.arc.y += up);
+  data.h += up + down;
+}
+
+/* Кошельки стоят отдельной полосой снизу, под своими счетами: банковская часть графа не сдвигается */
+function layoutWallets() {
+  const ws = data.wallets; if (!ws.length) return;
+  const at = Object.fromEntries([...data.nodes, ...ws].map(n => [n.id, n])), mean = l => l.reduce((s, v) => s + v, 0) / l.length;
+  const linked = w => data.links.filter(l => l.b === w.id).map(l => at[l.a].x);
+  ws.forEach(w => { const l = linked(w); w.x = l.length ? mean(l) : null; });
+  ws.forEach(w => { if (w.x === null) { const l = data.crypto.filter(c => c.a === w.id || c.b === w.id).map(c => at[c.a === w.id ? c.b : c.a].x).filter(x => x !== null); w.x = l.length ? mean(l) - 1 : data.w / 2; } });
+  const step = W + GAP, per = Math.max(1, Math.floor((data.w - 2 * PAD + GAP) / step)), top = data.h;
+  const sorted = [...ws].sort((a, b) => a.x - b.x), rows = Math.ceil(sorted.length / per);
+  for (let r = 0; r < rows; r++) {
+    const row = sorted.slice(r * per, (r + 1) * per), low = PAD + W / 2, high = data.w - PAD - W / 2;
+    row.forEach((w, i) => { w.x = Math.max(w.x, i ? row[i - 1].x + step : low); w.y = top + 58 + r * 96; });
+    for (let i = row.length - 1; i >= 0; i--) row[i].x = Math.min(row[i].x, i < row.length - 1 ? row[i + 1].x - step : high);
+  }
+  /* Если между двумя кошельками стоит третий, стрелка обходит его снизу */
+  data.crypto.forEach(e => { const a = at[e.a], b = at[e.b]; e.under = a.y === b.y && ws.some(w => w.y === a.y && w !== a && w !== b && (w.x - a.x) * (w.x - b.x) < 0); });
+  data.h = top + 58 + (rows - 1) * 96 + (data.crypto.some(e => e.under) ? 100 : 48);
+  ws.forEach(n => { if (moved[n.id]) { n.x = moved[n.id][0] * data.w; n.y = moved[n.id][1]; } });
+}
+
+/* Кривая между карточками: 4 точки Безье */
+function curve(e) {
+  const a = data.at[e.a], b = data.at[e.b], dx = b.x - a.x, dy = b.y - a.y, gap = 5;
+  if (e.link) {      // счёт сверху, кошелёк снизу
+    const s = Math.sign(dy) || 1, y1 = a.y + s * H / 2, y2 = b.y - s * H / 2, m = (y2 - y1) / 2;
+    return [[a.x, y1], [a.x, y1 + m], [b.x, y2 - m], [b.x, y2]];
+  }
+  if (e.arc) {
+    const s = e.arc.side, y1 = a.y + s * H / 2, y2 = b.y + s * (H / 2 + gap), y = (8 * e.arc.y - y1 - y2) / 6;
+    return [[a.x, y1], [a.x + dx * .02, y], [b.x - dx * .02, y], [b.x, y2]];
+  }
+  if (e.under) {
+    const y = a.y + H / 2, s = Math.sign(dx);
+    return [[a.x, y], [a.x + s * 40, y + 62], [b.x - s * 40, y + 62], [b.x, y + gap]];
+  }
+  if (data.layout === "ring" && !e.coin) {
+    const edge = (p, ux, uy, g) => { const k = Math.min((W / 2 + g) / (Math.abs(ux) || 1e-6), (H / 2 + g) / (Math.abs(uy) || 1e-6)); return [p.x + ux * k, p.y + uy * k]; };
+    const d = Math.hypot(dx, dy) || 1, s = edge(a, dx / d, dy / d, 2), t = edge(b, -dx / d, -dy / d, gap);
+    return [s, [s[0] + (t[0] - s[0]) / 3, s[1] + (t[1] - s[1]) / 3], [s[0] + (t[0] - s[0]) * 2 / 3, s[1] + (t[1] - s[1]) * 2 / 3], t];
+  }
+  const off = e.shift * 53;
+  if (Math.abs(dx) < W + 24) {            // карточки друг над другом: обходим сбоку
+    const out = Math.max(a.x, b.x) + W / 2 + 60 + off;
+    return [[a.x + W / 2, a.y], [out, a.y], [out, b.y], [b.x + W / 2 + gap, b.y]];
+  }
+  const s = Math.sign(dx), x1 = a.x + s * W / 2, x2 = b.x - s * (W / 2 + gap), m = (x2 - x1) / 2, port = Math.max(-13, Math.min(13, off / 5));
+  return [[x1, a.y + port], [x1 + m, a.y + off], [x2 - m, b.y + off], [x2, b.y + port]];
+}
+const point = (p, t) => [0, 1].map(i => (1-t)**3*p[0][i] + 3*(1-t)**2*t*p[1][i] + 3*(1-t)*t*t*p[2][i] + t**3*p[3][i]);
+
+function placeEdge(e) {
+  const p = curve(e), end = p[3], from = point(p, .93), ang = Math.atan2(end[1] - from[1], end[0] - from[0]);
+  const d = `M${p[0]}C${p[1]} ${p[2]} ${end}`;
+  e.p = p; e.wire.setAttribute("d", d); e.hit.setAttribute("d", d);
+  const s = 9 + e.wide / 2, tip = k => [end[0] - s * Math.cos(ang + k), end[1] - s * Math.sin(ang + k)];
+  if (!e.link) e.tip.setAttribute("d", `M${end}L${tip(.45)}L${tip(-.45)}Z`);
+  /* подпись ближе к той стороне, где стрелки расходятся */
+  const ins = data.edges.filter(x => x.b === e.b && x.a !== e.a).length, outs = data.edges.filter(x => x.a === e.a && x.b !== e.b).length;
+  const side = Math.abs(data.at[e.a].x - data.at[e.b].x) < W + 24;
+  const c = point(p, side || e.arc || ins === outs ? .5 : ins > outs ? .26 : .74);
+  if (e.link) { set(e.top, c[0], c[1] + 4); e.top.textContent = e.text; e.low.textContent = ""; }
+  else if (e.coin && e.under) { set(e.top, c[0], c[1] + 4); e.top.textContent = e.a1 + " · " + e.sub; e.low.textContent = ""; }
+  else if (e.coin) { set(e.top, c[0], c[1] - 7); set(e.low, c[0], c[1] + 16); e.top.textContent = e.a1; e.low.textContent = e.sub; }
+  else if (data.layout === "ring" || data.wide || e.arc) { set(e.top, c[0], c[1] + 4); e.top.textContent = e.a1 + " · " + e.sub; e.low.textContent = ""; }
+  else if (!data.play) { set(e.top, c[0], c[1] + 4); e.top.textContent = e.a1; e.low.textContent = ""; }   /* тесно: дата видна в подсказке */
+  else { set(e.top, c[0], c[1] - 7); set(e.low, c[0], c[1] + 16); e.top.textContent = e.a1; e.low.textContent = e.sub; }
+  const one = !e.low.textContent, lw = Math.max(e.top.getComputedTextLength(), e.low.getComputedTextLength()) + 8;
+  if (one) box(e.plate, c[0] - lw / 2, c[1] - 9, lw, 18);
+  else box(e.plate, c[0] - lw / 2, c[1] - 19, lw, 15);      /* сама линия видна между суммой и временем */
+}
+const box = (r, x, y, width, height) => { const v = { x, y, width, height }; for (const k in v) r.setAttribute(k, v[k]); };
+const set = (t, x, y) => { t.setAttribute("x", x); t.setAttribute("y", y); };
+
+/* ---------- рисование ---------- */
+function draw() {
+  if (!data) return;
+  data.wallets ??= []; data.links ??= []; data.crypto ??= [];
+  data.links.forEach(e => e.link = true); data.crypto.forEach(e => e.coin = true);
+  data.links.forEach(e => e.shift = 0); data.crypto.forEach(e => e.shift = data.crypto.some(x => x.a === e.b && x.b === e.a) ? .5 : 0);
+  data.wires = [...data.links, ...data.crypto, ...data.edges]; data.cards = [...data.nodes, ...data.wallets];
+  layout(); routeAround(); layoutWallets();
+  $("chainkey").hidden = !data.wallets.length;
+  $("groups").replaceChildren(...(data.groups ?? []).map((g, k) => { const s = document.createElement("span"), i = document.createElement("i"); i.style.background = tone(g); s.append(i, (k ? "соседнее сообщество " : "сообщество ") + g); return s; }));
+  $("groups").hidden = !data.groups;
+  svg.replaceChildren();
+  svg.setAttribute("width", data.w); svg.setAttribute("height", data.h); svg.setAttribute("viewBox", `0 0 ${data.w} ${data.h}`);
+  data.at = Object.fromEntries(data.cards.map(n => [n.id, n]));
+  const wires = el("g", {}, svg), top = Math.max(...data.edges.map(e => e.amount), 1);
+  const labels = el("g", {}, svg);
+  data.wires.sort((x, y) => (x.score ?? -1) - (y.score ?? -1)).forEach(e => {
+    const cls = e.link ? `edge chain link${e.sure ? " sure" : ""}` : e.coin ? "edge chain" : `edge ${level(e.score)}${e.quiet ? " quiet" : ""}`;
+    e.a1 = e.amountText; e.wide = e.link ? 1.8 : 1.3 + 4.2 * Math.sqrt(Math.min(1, e.amount / top));
+    e.g = el("g", { class: cls }, wires); e.t = el("g", { class: cls }, labels);
+    e.wire = el("path", { class: "wire", "stroke-width": e.wide }, e.g);
+    e.tip = el("path", { class: "tip" }, e.g); e.hit = el("path", { class: "hit" }, e.g);
+    e.plate = el("rect", { class: "plate", rx: 3 }, e.t); e.top = el("text", { class: "top" }, e.t); e.low = el("text", { class: "sub" }, e.t);
+    e.g.onpointermove = v => { focus(x => x === e); hint(v, e.link ? [`${name(e.a)} и ${name(e.b)}: ${e.text}`, e.why, "Косвенное совпадение, а не доказательство владения."] : e.coin ? [`${name(e.a)} → ${name(e.b)}`, `${e.a1}, ${e.sub}`, e.ids] : [`${e.a} → ${e.b}`, `${e.a1}, ${e.sub}${e.share ? ", " + e.share : ""}`, `Риск ${e.score}. ${e.why || "Признаков риска не найдено."}`, e.ids]); };
+    e.g.onpointerleave = clear;
+    placeEdge(e);
+  });
+  data.more.forEach(m => el("text", { class: "more", x: m.x, y: m.y + 4 }, svg, m.text));
+  data.wallets.forEach(n => {
+    n.g = el("g", { class: "node wallet chain", tabindex: 0, role: "button", "aria-label": `Кошелёк ${n.label}` }, svg);
+    el("rect", { class: "box", x: -W / 2, y: -H / 2, width: W, height: H, rx: H / 2 }, n.g);
+    el("text", { class: "name", y: 5 }, n.g, n.label.length > 13 ? n.label.slice(0, 6) + "…" + n.label.slice(-5) : n.label);
+    n.reasons = "Кошелёк из учебного файла. Нажмите, чтобы увидеть возможные связи.";
+    n.g.setAttribute("transform", `translate(${n.x},${n.y})`);
+    drag(n);
+    n.g.onkeydown = v => { if (v.key === "Enter" || v.key === " ") { v.preventDefault(); pick(n); } };
+  });
+  data.nodes.forEach(n => {
+    n.g = el("g", { class: `node ${level(n.score)}`, tabindex: 0, role: "button", "aria-label": `${n.id}, риск ${n.score}` }, svg);
+    el("rect", { class: "box", x: -W / 2, y: -H / 2, width: W, height: H, rx: 7 }, n.g);
+    if (n.group) {
+      n.g.style.setProperty("--g", tone(n.group));
+      el("rect", { class: "tint", x: -W / 2 + 1, y: -H / 2 + 1, width: W - 2, height: H - 2, rx: 6 }, n.g);
+      el("rect", { class: "stripe", x: -W / 2 + 1, y: -H / 2 + 1, width: 6, height: H - 2, rx: 3 }, n.g);
+      if (n.tag) el("text", { class: "tag", y: H / 2 + 12 }, n.g, n.tag);
+    }
+    el("rect", { x: W / 2 - 38, y: -11, width: 32, height: 22, rx: 5, fill: "var(--c)" }, n.g);
+    el("text", { class: "name", x: -W / 2 + (n.group ? 12 : 9), y: 5 }, n.g, n.id.length > 8 ? n.id.slice(0, 7) + "…" : n.id);
+    el("text", { class: "score", x: W / 2 - 22, y: 5 }, n.g, n.score);
+    n.g.setAttribute("transform", `translate(${n.x},${n.y})`);
+    drag(n);
+    n.g.onkeydown = v => { if (v.key === "Enter" || v.key === " ") { v.preventDefault(); pick(n); } };
+  });
+  el("circle", { id: "coin", r: 7, visibility: "hidden" }, svg);
+  $("bar").style.display = data.play ? "" : "none";
+  mark(); show();
+}
+const name = id => data.at[id].label ?? id;
+function mark() { data.cards.forEach(n => n.g.classList.toggle("on", n.id === (picked ?? data.center))); }
+function pick(n) { picked = n.id; mark(); send("streamlit:setComponentValue", { value: n.id, dataType: "json" }); }
+
+function drag(n) {
+  let from = null, far = false;
+  n.g.onpointerdown = v => { if (v.button) return; from = [v.clientX - n.x, v.clientY - n.y, v.clientX, v.clientY]; far = false; n.g.setPointerCapture(v.pointerId); };
+  n.g.onpointermove = v => {
+    if (!from) { focus(e => e.a === n.id || e.b === n.id, n); hint(v, n.label ? [n.label, n.reasons] : [n.id, n.group ? `Сообщество ${n.group}${n.tag ? ", мост между группами или схемами" : ""}` : "", `Риск ${n.score}. ${n.reasons || "Признаков риска не найдено."}`]); return; }
+    if (!far && Math.hypot(v.clientX - from[2], v.clientY - from[3]) < 5) return;
+    far = true; $("tip").style.display = "none";
+    n.x = Math.max(W / 2 + 3, Math.min(data.w - W / 2 - 3, v.clientX - from[0]));
+    n.y = Math.max(H / 2 + 3, Math.min(data.h - H / 2 - 3, v.clientY - from[1]));
+    moved[n.id] = [n.x / data.w, n.y];
+    n.g.setAttribute("transform", `translate(${n.x},${n.y})`);
+    data.wires.filter(e => e.a === n.id || e.b === n.id).forEach(placeEdge);
+  };
+  n.g.onpointerup = () => { if (from && !far) pick(n); from = null; };
+  n.g.onpointercancel = () => from = null;
+  n.g.onpointerleave = () => { if (!from) clear(); };
+}
+
+/* ---------- подсветка и подсказка ---------- */
+function focus(test, node) {
+  if (timer) return;
+  const on = new Set(node ? [node.id] : []);
+  data.wires.forEach(e => {
+    const hot = test(e);
+    if (hot) on.add(e.a).add(e.b);
+    [e.g, e.t].forEach(g => { g.classList.toggle("dim", !hot); g.classList.toggle("hot", hot); });
+  });
+  data.cards.forEach(n => n.g.classList.toggle("dim", !on.has(n.id)));
+}
+function clear() { $("tip").style.display = "none"; if (!timer) show(); }
+function hint(v, lines) {
+  const t = $("tip"), box = $("scroll").getBoundingClientRect();
+  t.replaceChildren(...lines.filter(Boolean).map((l, i) => { const d = document.createElement("div"); d.textContent = l; if (!i) d.style.fontWeight = 600; return d; }));
+  t.style.display = "block";
+  const x = v.clientX - box.left, y = v.clientY - box.top;
+  t.style.left = $("scroll").scrollLeft + Math.max(4, Math.min(x + 14, box.width - t.offsetWidth - 6)) + "px";
+  t.style.top = (y + 18 + t.offsetHeight > box.height ? Math.max(4, y - t.offsetHeight - 12) : y + 18) + "px";
+}
+
+/* ---------- пошаговый показ: step = -1 значит видно всё ---------- */
+function show() {
+  const all = step < 0, on = new Set();
+  data.edges.forEach((e, i) => {
+    const vis = all || i <= step;
+    if (vis) on.add(e.a).add(e.b);
+    [e.g, e.t].forEach(g => { g.classList.toggle("dim", !vis); g.classList.toggle("hot", !all && i === step); });
+  });
+  /* Связь с кошельком появляется, когда показан банковский перевод, на котором она основана */
+  const seenIds = new Set(data.edges.slice(0, all ? undefined : step + 1).map(e => e.ids));
+  const dim = (e, vis) => { if (vis) on.add(e.a).add(e.b); [e.g, e.t].forEach(g => { g.classList.toggle("dim", !vis); g.classList.remove("hot"); }); };
+  data.links.forEach(e => dim(e, all || e.ids.some(i => seenIds.has(i))));
+  data.crypto.forEach(e => dim(e, all || (on.has(e.a) && on.has(e.b))));
+  data.cards.forEach(n => n.g.classList.toggle("dim", !all && !on.has(n.id)));
+  const e = data.edges[step], last = data.edges.length - 1;
+  $("say").textContent = all ? "" : `${step + 1} из ${last + 1}: ${e.sub}, ${e.a} → ${e.b}, ${e.a1}${e.share ? " (" + e.share + ")" : ""}`;
+  $("prev").disabled = step <= 0; $("next").disabled = step >= last; $("all").disabled = all && !timer;
+  send("streamlit:setFrameHeight", { height: document.body.offsetHeight + 6 });
+}
+function stop() { cancelAnimationFrame(timer); timer = 0; const c = $("coin"); if (c) c.setAttribute("visibility", "hidden"); $("play").textContent = "▶ Показать движение денег"; }
+function play() {
+  if (timer) { stop(); return show(); }
+  $("tip").style.display = "none"; $("play").textContent = "❚❚ Пауза";
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches, move = data.edges.length > 8 ? 550 : 1000, rest = 350;
+  step = step < 0 || step >= data.edges.length - 1 ? 0 : step + 1;
+  let t0 = 0;
+  const tick = now => {
+    if (!t0) { t0 = now; show(); }
+    const e = data.edges[step], t = Math.min(1, (now - t0) / move), c = $("coin");
+    if (!calm) { const p = point(e.p, t); c.setAttribute("cx", p[0]); c.setAttribute("cy", p[1]); c.setAttribute("visibility", t < 1 ? "visible" : "hidden"); }
+    if (now - t0 > move + rest) {
+      if (step >= data.edges.length - 1) { stop(); return show(); }
+      step++; t0 = 0;
+    }
+    timer = requestAnimationFrame(tick);
+  };
+  timer = requestAnimationFrame(tick);
+}
+$("play").onclick = play;
+$("prev").onclick = () => { stop(); step--; show(); };
+$("next").onclick = () => { stop(); step++; show(); };
+$("all").onclick = () => { stop(); step = -1; show(); };
+
+/* ---------- связь со Streamlit ---------- */
+addEventListener("message", ev => {
+  if (ev.data.type !== "streamlit:render") return;
+  const th = ev.data.theme;
+  if (th) {
+    const root = document.documentElement, n = parseInt((th.backgroundColor || "#ffffff").slice(1, 7), 16);
+    root.classList.toggle("dark", (n >> 16) + (n >> 8 & 255) + (n & 255) < 384);
+    root.style.setProperty("--bg", th.backgroundColor); root.style.setProperty("--ink", th.textColor);
+  }
+  const now = JSON.stringify(ev.data.args.data);
+  if (now === seen) return;            // перерисовываем только новые данные: иначе собьются сдвинутые карточки
+  stop(); seen = now; data = JSON.parse(now); step = -1; picked = null; moved = {};
+  draw();
+});
+new ResizeObserver(() => { const w = $("scroll").clientWidth; if (w && w !== width) { width = w; draw(); } }).observe($("scroll"));
+send("streamlit:componentReady", { apiVersion: 1 });
+</script>
