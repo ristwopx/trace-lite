@@ -9,7 +9,7 @@
     Если в Windows команды pip или streamlit не распознаются:
 
     py -m pip install -r requirements.txt
-    py -m streamlit run app.py (http://app.py/)
+    py -m streamlit run app.py
 
 Нужен Python 3.10 или новее. При установке отметьте «Add python.exe to PATH».
 
