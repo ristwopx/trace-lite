@@ -6,6 +6,12 @@
     streamlit run app.py
     python -m scripts.export_results   # пересоздать results.csv
     python -m pytest
+    Если в Windows команды pip или streamlit не распознаются:
+
+    py -m pip install -r requirements.txt
+    py -m streamlit run app.py (http://app.py/)
+
+Нужен Python 3.10 или новее. При установке отметьте «Add python.exe to PATH».
 
 ## Скоринг
 Сумма баллов сработавших правил, 0–100. Уровни: 0–39, 40–69, 70–100. Тревога от 70.
