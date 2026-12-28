@@ -20,8 +20,8 @@ def table(rows):
 
 def render(tx):
     tx = tx.sort_values(["risk_score", "amount"], ascending=False)
-    risky = tx[tx.risk_score >= MID]
-    views = {"risk": f"Подозрительные ({len(risky)})", "all": f"Все операции ({len(tx)})"}
+    risky, middle = tx[tx.risk_score >= HIGH], tx[(tx.risk_score >= MID) & (tx.risk_score < HIGH)]
+    views = {"risk": f"Подозрительные ({len(risky)})", "mid": f"Средний риск ({len(middle)})", "all": f"Все операции ({len(tx)})"}
     view = st.radio("Показать", list(views), format_func=views.get, horizontal=True, key="tx_view")
     if view == "all":
         names = {"transaction_id": "Операция", "risk_score": "Риск", "risk_level": "Уровень", "timestamp": "Время", "sender_account": "Отправитель",
@@ -29,11 +29,13 @@ def render(tx):
                  "sender_account_age_days": "Возраст счёта, дней", "reasons": "Причины"}
         st.dataframe(tx[list(names)].rename(columns=names), hide_index=True)
         return
-    if risky.empty:
-        st.info("Подозрительных операций не найдено. Откройте «Все операции», чтобы посмотреть таблицу.")
+    rows = risky if view == "risk" else middle
+    if rows.empty:
+        st.info("Таких операций не найдено. Откройте «Все операции», чтобы посмотреть таблицу.")
         return
-    st.caption(f"Сначала самые рискованные. Тревога начинается с {HIGH} баллов. Это повод проверить операцию, а не вывод о человеке.")
+    st.caption(f"Сначала самые рискованные. Тревога начинается с {HIGH} баллов. Это повод проверить операцию, а не вывод о человеке."
+               if view == "risk" else f"От {MID} до {HIGH - 1} баллов: необычный признак есть, но для тревоги этого мало.")
     with st.container(height=600):
-        st.html(table(risky.head(MAX_ROWS)))
-    if len(risky) > MAX_ROWS:
+        st.html(table(rows.head(MAX_ROWS)))
+    if len(rows) > MAX_ROWS:
         st.caption(f"Показаны первые {MAX_ROWS} операций.")

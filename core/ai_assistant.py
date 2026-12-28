@@ -1,7 +1,7 @@
 """ИИ-ассистент расследования: короткая справка по счёту и ответы на уточнения.
 
 Как устроена защита от выдумок:
-  1. build_account_context собирает только посчитанные признаки.
+  1. build_account_context собирает признаки и главные операции счёта.
   2. anonymize заменяет номера счетов на СЧЁТ-0, СЧЁТ-1. Настоящие номера модель не видит.
   3. Модель отвечает JSON, где у каждого тезиса есть transaction_ids.
   4. check_* выбрасывает тезисы с чужими ID, суммами не из контекста и обвинениями.
@@ -468,7 +468,7 @@ def fallback_answer(question: str, context: Context, note: str = "") -> Answer:
                       f"Больше всего: {names}.", tuple(ids), note=note)
 
     if re.search(r"винов|мошен|преступ|блокир|замороз|обвин", low):
-        ids = tuple(i for s in context["signals"] for i in s["transaction_ids"])[:MAX_IDS]
+        ids = tuple(dict.fromkeys(i for s in context["signals"] for i in s["transaction_ids"]))[:MAX_IDS]
         return Answer("Скор не доказывает вину и не основание ограничивать счёт. Он показывает, что проверить первым. "
                       "Решение принимает человек.", ids, note=note)
     if asked:

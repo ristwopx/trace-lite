@@ -82,7 +82,7 @@ def test_labels_do_not_change_scores():
     assert "is_fraud" not in scored and scored.risk_score.tolist() == tx.risk_score.tolist()
     me.evaluate_synthetic([1], 50)
     assert Path("results.csv").read_bytes() == before
-    assert me.score_distribution(tx) == {"low": 901, "mid": 0, "high": 99}
+    assert me.score_distribution(tx) == {"low": 895, "mid": 6, "high": 99}
 
 
 def test_synthetic_set_is_independent_and_hard():

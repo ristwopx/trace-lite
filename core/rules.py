@@ -3,7 +3,7 @@ from collections import defaultdict
 from datetime import timedelta as T
 from statistics import median
 from .config import *
-from .explain import money, times
+from .explain import money, plural, times
 
 ZERO = T(0)
 
@@ -64,7 +64,7 @@ def split(rows, out, inc):
             mids = {x["receiver_account"] for x, _ in pairs}
             if len(mids) < 3:
                 continue
-            why = f"Сумма расщеплена на {len(mids)} счёта и снова собрана на {dst}"
+            why = f"Сумма расщеплена на {plural(len(mids), 'счёт', 'счёта', 'счетов')} и снова собрана на {dst}"
             for pair in pairs:
                 for r in pair:
                     yield r, "SPLIT", 80, why, ends(r)
@@ -80,8 +80,9 @@ def struct(rows, out, inc):
             w = [x for x in window(out[e["sender_account"]], e, 1440)
                  if near(x) and x["receiver_account"] == e["receiver_account"]]
             if len(w) >= 3:
+                why = f"Дробление: {plural(len(w), 'перевод', 'перевода', 'переводов')} чуть ниже {money(limit)} за сутки"
                 for r in w:
-                    yield r, "STRUCT", 75, f"Дробление: {len(w)} переводов чуть ниже {money(limit)} за сутки", ends(r)
+                    yield r, "STRUCT", 75, why, ends(r)
 
 def fanin_drain(rows, out, inc):
     for o in rows:
@@ -89,7 +90,7 @@ def fanin_drain(rows, out, inc):
         w = [x for x in inc.get(acc, []) if ZERO < o["timestamp"] - x["timestamp"] <= T(hours=48)]
         n = len({x["sender_account"] for x in w})
         if n >= 5 and o["amount"] >= 0.7 * sum(x["amount"] for x in w):
-            why = f"Сбор от {n} отправителей и вывод одним переводом"
+            why = f"Сбор от {plural(n, 'отправителя', 'отправителей', 'отправителей')} и вывод одним переводом"
             for x in w:
                 yield x, "FANIN_DRAIN", 70, why, [acc]
             yield o, "FANIN_DRAIN", 70, why, ends(o)
@@ -98,10 +99,11 @@ def series(rows, out, inc):
     for e in rows:
         w = window(out[e["sender_account"]], e, 60)
         if len(w) >= 5:
+            why = f"Серия: {plural(len(w), 'перевод', 'перевода', 'переводов')} за час"
             for r in w:
                 night = r["timestamp"].hour < 6
                 pts = 35 + 15 * (r["amount"] >= (NIGHT_MIN if night else BIG)) + 25 * night
-                yield r, "SERIES", pts, f"Серия: {len(w)} переводов за час" + (" ночью" if night else ""), [r["sender_account"]]
+                yield r, "SERIES", pts, why + (" ночью" if night else ""), [r["sender_account"]]
 
 def single(rows, out, inc):
     amounts = sorted(r["amount"] for r in rows)
@@ -109,11 +111,13 @@ def single(rows, out, inc):
     for a, items in out.items():
         prev = card = None
         for r in items:
-            if len(rows) >= 100 and r["amount"] >= max(p98, BIG):
+            top = len(rows) >= 100 and r["amount"] >= max(p98, BIG)      # 2% самых крупных в файле
+            if top or r["amount"] >= NOTABLE:
                 others = [x["amount"] for x in items if x is not r]      # сама операция не должна завышать «обычную» сумму
                 jump = r["amount"] / median(others) if others else 1
-                yield (r, "OUTLIER", 70 if jump >= JUMP else 40,
-                       "Очень крупная сумма" + (f": {times(jump)} выше обычной для счёта" if jump >= 2 else ""), [a])
+                if top or jump >= JUMP_MID:
+                    yield (r, "OUTLIER", 70 if top and jump >= JUMP else 40, ("Очень крупная сумма" if top else "Крупная сумма")
+                           + (f": {times(jump)} выше обычной для счёта" if jump >= 2 else ""), [a])
             if r["sender_account_age_days"] <= 30 and r["amount"] >= 100_000:
                 yield r, "NEW_ACC", 20, f"Новый счёт ({r['sender_account_age_days']} дн.), крупная сумма", [a]
             if (r["channel"] == "card" and card and card["city"] != r["city"]

@@ -17,7 +17,7 @@ def make_nodes(cols, accounts):
 
 def scheme_view(scheme, accounts):
     """Одна схема: каждый перевод отдельной стрелкой, по порядку времени."""
-    rows = [r for r in scheme["rows"] if r["sender_account"] != r["receiver_account"]]
+    rows = scheme["rows"]
     many_days = rows[0]["timestamp"].date() != rows[-1]["timestamp"].date()
     cols, received, edges = {}, {}, []
     for r in rows:

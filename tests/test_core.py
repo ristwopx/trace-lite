@@ -61,6 +61,19 @@ def test_every_score_has_reasons():
 def test_missed_cases_now_alert(ids):
     assert all(score[i] >= 70 for i in ids)
 
+def test_unusual_sums_are_medium():
+    """Намного выше обычной для счёта, но не из самых крупных в файле: посмотреть стоит, тревоги нет."""
+    for i in ["T000315", "T000365", "T000507", "T000569", "T000753", "T000904"]:
+        assert 40 <= score[i] < 70
+    assert "в 35 раз выше обычной" in tx.set_index("transaction_id").reasons["T000365"]
+
+def test_transfers_to_self_are_not_a_scheme():
+    start = pd.Timestamp("2026-11-10 10:00")
+    rows = [(f"X{i}", start + pd.Timedelta(minutes=10 * i), "A", "A", 49_000, "mobile", "Актобе", 400) for i in range(4)]
+    own, own_accounts = score_all(pd.DataFrame(rows, columns=tx.columns[:8]))
+    assert find_schemes(own) == [] and "4 перевода" in own.reasons[0]
+    assert account_view(own, own_accounts, "A")["edges"] == []
+
 def test_payouts_and_equal_collection_stay_low():
     assert tx[tx.sender_account.isin(["ACC0033", "ACC0056", "ACC0094"])].risk_score.max() < 40
     assert tx[(tx.receiver_account == "ACC0058") & (tx.amount == 5000)].risk_score.max() < 40

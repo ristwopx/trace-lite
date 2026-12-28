@@ -15,7 +15,7 @@
   .node .name { font-weight:600 }
   .node .score { fill:var(--bg); font-weight:700; text-anchor:middle }
   .high { --c:var(--high) } .mid { --c:var(--mid) } .low { --c:var(--low) } .chain { --c:var(--chain) }
-  .node .stripe { fill:var(--g) } .node .tint { fill:var(--g); opacity:.16; pointer-events:none } .node .tag { text-anchor:middle; font-size:11px; font-weight:600 }
+  .node .stripe { fill:var(--g) } .node .tint { fill:var(--g); opacity:.16; pointer-events:none } .node .tag { text-anchor:start; font-size:11px; font-weight:600 }
   #groups { display:flex; flex-wrap:wrap; gap:2px 14px; width:100% } #groups i { background:var(--g) }
   .wallet .name { text-anchor:middle } .link path.wire { stroke-dasharray:6 5 } .link.sure path.wire { stroke-dasharray:14 4 }
   #legend .pill { border-radius:7px; width:18px; background:none; border:1.5px solid var(--c); vertical-align:-1px }
@@ -241,7 +241,7 @@ function draw() {
       n.g.style.setProperty("--g", tone(n.group));
       el("rect", { class: "tint", x: -W / 2 + 1, y: -H / 2 + 1, width: W - 2, height: H - 2, rx: 6 }, n.g);
       el("rect", { class: "stripe", x: -W / 2 + 1, y: -H / 2 + 1, width: 6, height: H - 2, rx: 3 }, n.g);
-      if (n.tag) el("text", { class: "tag", y: H / 2 + 12 }, n.g, n.tag);
+      if (n.tag) el("text", { class: "tag", x: 6 - W / 2, y: H / 2 + 12 }, n.g, n.tag);      // слева: по центру снизу входит обратная стрелка
     }
     el("rect", { x: W / 2 - 38, y: -11, width: 32, height: 22, rx: 5, fill: "var(--c)" }, n.g);
     el("text", { class: "name", x: -W / 2 + (n.group ? 12 : 9), y: 5 }, n.g, n.id.length > 8 ? n.id.slice(0, 7) + "…" : n.id);

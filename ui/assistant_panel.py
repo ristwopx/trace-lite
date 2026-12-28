@@ -106,7 +106,7 @@ def render(acc, tx, accounts, schemes, crypto, slot):
     show_brief(brief)
     show_chat(context, key, config)
     with st.expander("Какие данные видит ИИ"):
-        st.caption("Только посчитанные признаки. Номера счетов заменены обозначениями." if config.ready else
+        st.caption("Только обезличенные данные: признаки и главные операции. Номера счетов заменены обозначениями." if config.ready else
                    "Сейчас ИИ не подключён, и данные никуда не отправляются. Так выглядел бы запрос.")
         st.json(anonymize(context), expanded=1)
 

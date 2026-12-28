@@ -25,7 +25,8 @@ def group(rows, kind):
 
 
 def find_schemes(tx):
-    rows = tx[tx.risk_score >= MID].sort_values(["timestamp", "transaction_id"]).to_dict("records")
+    moved = tx.sender_account != tx.receiver_account      # перевод самому себе деньги никуда не двигает
+    rows = tx[moved & (tx.risk_score >= MID)].sort_values(["timestamp", "transaction_id"]).to_dict("records")
     used, schemes = set(), []
     for kind, title in KINDS:
         part = [r for r in rows if kind in r["rules"].split(", ") and r["transaction_id"] not in used]

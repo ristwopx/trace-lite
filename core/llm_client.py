@@ -21,7 +21,7 @@ import requests
 Message = dict[str, str]                      # {"role": "user" | "assistant", "content": "..."}
 DEFAULTS: dict[str, tuple[str, str]] = {      # провайдер -> (адрес, недорогая модель)
     "openai": ("https://api.openai.com/v1", "gpt-6-luna"),
-    "gemini": ("https://generativelanguage.googleapis.com/v1beta", "gemini-3.8-flash"),
+    "gemini": ("https://generativelanguage.googleapis.com/v1beta", "gemini-3.5-flash-lite"),
     "anthropic": ("https://api.anthropic.com/v1", "claude-haiku-5-5"),
 }
 RETRY_STATUS = {408, 409, 429, 500, 502, 503, 504, 529}

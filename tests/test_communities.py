@@ -1,5 +1,6 @@
 """Сообщества: два плотных кластера с мостом, вырожденные графы, повторяемость, независимость от скоринга."""
 import json
+import os
 import subprocess
 import sys
 from itertools import combinations
@@ -62,8 +63,8 @@ def test_same_result_every_time():
     code = ("from core.io import load_csv; from core.scoring import score_all; from core.graph import bank_graph; from core.communities import *;"
             "t, _ = score_all(load_csv('data/transactions.csv')); print(sorted(detect_communities(bank_graph(t), m)[0].items()))")
     for method in ("louvain", "greedy"):
-        runs = {subprocess.run([sys.executable, "-c", f"m={method!r};" + code], capture_output=True, text=True, check=True,
-                               env={"PYTHONHASHSEED": seed, "PYTHONIOENCODING": "utf-8", "PATH": ""}).stdout for seed in ("1", "2")}
+        runs = {subprocess.run([sys.executable, "-c", f"m={method!r};" + code], capture_output=True, encoding="utf-8", check=True,
+                               env={**os.environ, "PYTHONHASHSEED": seed, "PYTHONIOENCODING": "utf-8"}).stdout for seed in ("1", "2")}
         assert len(runs) == 1
     mixed = bank_graph(tx.sample(frac=1, random_state=3))
     assert cm.detect_communities(mixed)[0] == cm.detect_communities(bank_graph(tx))[0]      # порядок строк в файле не важен

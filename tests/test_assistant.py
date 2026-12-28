@@ -96,13 +96,14 @@ def test_followup(monkeypatch):
     assert ai.answer_followup_question("Что с T900002?", c, [], OFF).transaction_ids == ("T900002",)
     for question in ("Какая погода?", "Что с T999999?"):
         assert ai.NO_DATA in ai.answer_followup_question(question, c, [], OFF).text
-    assert "не доказывает" in ai.answer_followup_question("Он мошенник?", c, [], OFF).text
+    guilt = ai.answer_followup_question("Он мошенник?", c, [], OFF)
+    assert "не доказывает" in guilt.text and sorted(guilt.transaction_ids) == ["T900001", "T900002"]      # без повторов
 
     sent = model_says(monkeypatch, {"answer": "Деньги ушли на СЧЁТ-0.", "transaction_ids": ["T900002"]})
     history = [{"role": "user", "content": "Кто такой ACC9001?"}, {"role": "assistant", "content": "Отправитель ACC9001, 2026-11-02 10:00."}]
-    answer = ai.answer_followup_question("ACC9002, ИИН 990101300123, +7 701 123 45 67, a@b.kz, ACC7777?", c, history, READY)
+    answer = ai.answer_followup_question("ACC9002, ИИН 000000000000, +7 000 000 00 00, a@b.kz, ACC7777?", c, history, READY)
     assert answer.source == "llm" and "ACC9002" in answer.text
-    assert not any(x in sent[0] for x in ("ACC9", "ACC7777", "990101300123", "701 123", "a@b.kz")) and "2026-11-02 10:00" in sent[0]
+    assert not any(x in sent[0] for x in ("ACC9", "ACC7777", "000000000000", "000 000 00", "a@b.kz")) and "2026-11-02 10:00" in sent[0]
     model_says(monkeypatch, {"answer": "Ещё была T999999.", "transaction_ids": []})
     assert ai.answer_followup_question("Куда ушли деньги?", c, [], READY).source == "template"
 
